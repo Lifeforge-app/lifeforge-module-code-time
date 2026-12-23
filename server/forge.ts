@@ -4,9 +4,6 @@ import * as schema from './schema.drizzle'
 
 export type CodeTimeSchema = typeof schema
 
-const forge = createForgeContractBuilder({
-  schema,
-  modulePathAlias: 'codeTime'
-})
+const forge = createForgeContractBuilder({ schema })
 
 export default forge
