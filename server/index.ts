@@ -318,7 +318,6 @@ const getUserMinutes = forge
   .query({
     description: 'Get total coding minutes',
     noAuth: true,
-    encrypted: false,
     rateLimit: false,
     input: {
       query: z.object({
@@ -352,7 +351,6 @@ const eventLog = forge
   .mutation({
     description: 'Record a coding activity event',
     noAuth: true,
-    encrypted: false,
     rateLimit: false,
     input: {
       body: z.object({}).passthrough()
@@ -433,7 +431,6 @@ const readme = forge
   .query({
     description: 'Generate README stats image',
     noAuth: true,
-    encrypted: false,
     output: 'custom'
   })
   .callback(async ({ db, res }) => {
