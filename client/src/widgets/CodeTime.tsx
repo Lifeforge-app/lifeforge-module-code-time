@@ -179,7 +179,7 @@ const CodeTime = () => {
         <Button
           as={Link}
           icon="tabler:chevron-right"
-          to="/code-time"
+          to="/code_time"
           variant="plain"
         />
       }
