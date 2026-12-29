@@ -1,6 +1,25 @@
 {
   "title": "程式時間",
   "description": "看看你創造了多少程式魔法。",
+  "buttons": {
+    "ingestToken": "接入權杖",
+    "generateToken": "產生權杖",
+    "rotateToken": "輪換權杖"
+  },
+  "modals": {
+    "ingestToken": {
+      "title": "接入權杖",
+      "description": "設定你的編輯器擴充功能或腳本，將此權杖作為 token 查詢參數或請求體欄位，向 /eventLog 傳送編碼事件。原始權杖僅在產生後顯示一次。",
+      "masked": "目前權杖以 ••••{{last4}} 結尾。",
+      "revealWarning": "請立即複製此權杖 - 之後將無法再次查看。",
+      "copied": "權杖已複製到剪貼簿。",
+      "copy": "複製權杖",
+      "rotateConfirm": {
+        "title": "輪換接入權杖？",
+        "description": "產生新權杖會立即使目前權杖失效。仍在使用舊權杖的擴充功能或腳本將無法再記錄事件。"
+      }
+    }
+  },
   "statisticType": {
     "mostTimeSpent": "花費最多時間",
     "totalTimeSpent": "總花費時間",
@@ -42,6 +61,10 @@
     "activities": {
       "title": "還沒有編碼活動",
       "description": "開始編碼以在此處查看您的活動。"
+    },
+    "token": {
+      "title": "無接入權杖",
+      "description": "產生權杖以開始接收編碼事件。"
     }
   }
 }

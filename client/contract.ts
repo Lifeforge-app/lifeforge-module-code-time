@@ -31,6 +31,10 @@ export interface Contract {
   user: {
     minutes: EndpointUserMinutes;
   };
+  settings: {
+    get: EndpointSettingsGet;
+    rotate: EndpointSettingsRotate;
+  };
   eventLog: EndpointEventLog;
   readme: EndpointReadme;
 }
@@ -142,19 +146,48 @@ export interface EndpointUserMinutes {
 }
 export interface EndpointUserMinutes_InputQuery {
   minutes: string;
+  token?: string;
 }
 export interface EndpointUserMinutes_OutputOK {
   minutes: number;
 }
+export interface EndpointSettingsGet {
+  method: "get";
+  input: {};
+  output: {
+    OK: EndpointSettingsGet_OutputOK;
+  };
+  media: null;
+}
+export interface EndpointSettingsGet_OutputOK {
+  tokenLast4: string | null;
+  tokenCreated: string | null;
+}
+export interface EndpointSettingsRotate {
+  method: "post";
+  input: {};
+  output: {
+    OK: EndpointSettingsRotate_OutputOK;
+  };
+  media: null;
+}
+export interface EndpointSettingsRotate_OutputOK {
+  token: string;
+  tokenLast4: string;
+}
 export interface EndpointEventLog {
   method: "post";
   input: {
+    query?: EndpointEventLog_InputQuery;
     body?: EndpointEventLog_InputBody;
   };
   output: {
     OK: EndpointEventLog_OutputOK;
   };
   media: null;
+}
+export interface EndpointEventLog_InputQuery {
+  token?: string;
 }
 export interface EndpointEventLog_InputBody {
   [k: string]: unknown;

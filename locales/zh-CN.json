@@ -1,6 +1,25 @@
 {
   "title": "程式时间",
   "description": "看看你创造了多少程式魔法。",
+  "buttons": {
+    "ingestToken": "接入令牌",
+    "generateToken": "生成令牌",
+    "rotateToken": "轮换令牌"
+  },
+  "modals": {
+    "ingestToken": {
+      "title": "接入令牌",
+      "description": "配置你的编辑器扩展或脚本，将此令牌作为 token 查询参数或请求体字段，向 /eventLog 发送编码事件。原始令牌仅在生成后显示一次。",
+      "masked": "当前令牌以 ••••{{last4}} 结尾。",
+      "revealWarning": "请立即复制此令牌 - 之后将无法再次查看。",
+      "copied": "令牌已复制到剪贴板。",
+      "copy": "复制令牌",
+      "rotateConfirm": {
+        "title": "轮换接入令牌？",
+        "description": "生成新令牌会立即使当前令牌失效。仍在使用旧令牌的扩展或脚本将无法再记录事件。"
+      }
+    }
+  },
   "statisticType": {
     "mostTimeSpent": "花费最多时间",
     "totalTimeSpent": "总花费时间",
@@ -42,6 +61,10 @@
     "activities": {
       "title": "还没有编码活动",
       "description": "开始编码以在此处查看您的活动。"
+    },
+    "token": {
+      "title": "无接入令牌",
+      "description": "生成令牌以开始接收编码事件。"
     }
   }
 }

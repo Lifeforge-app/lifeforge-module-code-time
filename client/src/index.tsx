@@ -1,14 +1,23 @@
 import { Fragment } from 'react'
 
-import { ContextMenu, ContextMenuItem, Grid, ModuleHeader } from '@lifeforge/ui'
+import {
+  ContextMenu,
+  ContextMenuItem,
+  Grid,
+  ModuleHeader,
+  useModalStore
+} from '@lifeforge/ui'
 
 import CoddeTimeDailyHourTrendChart from './components/CoddeTimeDailyHourTrendChart'
 import CodeTimeActivityCalendar from './components/CodeTimeActivityCalendar'
 import CodeTimeStatistics from './components/CodeTimeStatistics'
 import CodeTimeTimeChart from './components/CodeTimeTimeChart'
 import CodeTimeTopEntries from './components/CodeTimeTopEntries'
+import IngestTokenModal from './modals/IngestTokenModal'
 
 export default function CodeTime() {
+  const { open } = useModalStore()
+
   return (
     <>
       <ModuleHeader
@@ -18,6 +27,11 @@ export default function CodeTime() {
               icon="tabler:clock"
               label="Manage Schedule"
               onClick={() => {}}
+            />
+            <ContextMenuItem
+              icon="tabler:key"
+              label="ingestToken"
+              onClick={() => open(IngestTokenModal, {})}
             />
           </ContextMenu>
         }

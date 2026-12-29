@@ -5,7 +5,8 @@ import {
   integer,
   jsonb,
   timestamp,
-  uuid
+  uuid,
+  varchar
 } from 'drizzle-orm/pg-core'
 
 import { createModuleTable } from '@lifeforge/drizzle'
@@ -38,6 +39,22 @@ export const dailyEntries = pgTable('daily_entries', {
   updated: timestamp('updated', { mode: 'date' }).defaultNow().notNull()
 })
 
-export const tables = { daily_entries: dailyEntries }
+export const codeTimeSettings = pgTable('settings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ingest_token_hash: varchar('ingest_token_hash', { length: 64 })
+    .notNull()
+    .default(''),
+  ingest_token_last4: varchar('ingest_token_last4', { length: 8 })
+    .notNull()
+    .default(''),
+  ingest_token_created: timestamp('ingest_token_created', { mode: 'date' }),
+  created: timestamp('created', { mode: 'date' }).defaultNow().notNull(),
+  updated: timestamp('updated', { mode: 'date' }).defaultNow().notNull()
+})
+
+export const tables = {
+  daily_entries: dailyEntries,
+  settings: codeTimeSettings
+}
 
 export const relations = (_r: RelationsBuilder<typeof tables>) => ({})

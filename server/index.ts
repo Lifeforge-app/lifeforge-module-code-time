@@ -6,9 +6,10 @@ import z from 'zod'
 import { forgeRouter, writeContractFileToClient } from '@lifeforge/server-utils'
 
 import forge from './forge'
-import { dailyEntries } from './schema.drizzle'
+import { codeTimeSettings, dailyEntries } from './schema.drizzle'
 import getReadmeHTML from './utils/readme'
 import { default as _getStatistics } from './utils/statistics'
+import { generateToken, hashToken, tokenMatches } from './utils/token'
 
 const dailyEntryDto = z.object({
   date: z.string(),
@@ -322,7 +323,8 @@ const getUserMinutes = forge
     rateLimit: false,
     input: {
       query: z.object({
-        minutes: z.string()
+        minutes: z.string(),
+        token: z.string().optional()
       })
     },
     output: {
@@ -331,7 +333,17 @@ const getUserMinutes = forge
       })
     }
   })
-  .callback(async ({ db, query: { minutes }, response }) => {
+  .callback(async ({ db, query: { minutes, token }, response }) => {
+    const settings = await db.query.settings.findFirst()
+
+    if (
+      !settings ||
+      !token ||
+      !tokenMatches(token, settings.ingest_token_hash)
+    ) {
+      return response.unauthorized()
+    }
+
     const parsedMinutes = parseInt(minutes, 10)
 
     const minTime = dayjs()
@@ -348,12 +360,75 @@ const getUserMinutes = forge
     })
   })
 
+const getSettings = forge
+  .query({
+    description: 'Get the ingest token metadata (the token itself is masked).',
+    output: {
+      OK: z.object({
+        tokenLast4: z.string().nullable(),
+        tokenCreated: z.date().nullable()
+      })
+    }
+  })
+  .callback(async ({ db, response }) => {
+    const settings = await db.query.settings.findFirst()
+
+    return response.ok({
+      tokenLast4: settings?.ingest_token_hash
+        ? settings.ingest_token_last4
+        : null,
+      tokenCreated: settings?.ingest_token_created ?? null
+    })
+  })
+
+const rotateSettings = forge
+  .mutation({
+    description:
+      'Rotate the ingest token. The new raw token is returned only once.',
+    output: {
+      OK: z.object({
+        token: z.string(),
+        tokenLast4: z.string()
+      })
+    }
+  })
+  .callback(async ({ db, response }) => {
+    const token = generateToken()
+
+    const tokenLast4 = token.slice(-4)
+
+    const settings = await db.query.settings.findFirst()
+
+    if (settings) {
+      await db
+        .update(codeTimeSettings)
+        .set({
+          ingest_token_hash: hashToken(token),
+          ingest_token_last4: tokenLast4,
+          ingest_token_created: new Date(),
+          updated: new Date()
+        })
+        .where(eq(codeTimeSettings.id, settings.id))
+    } else {
+      await db.insert(codeTimeSettings).values({
+        ingest_token_hash: hashToken(token),
+        ingest_token_last4: tokenLast4,
+        ingest_token_created: new Date()
+      })
+    }
+
+    return response.ok({ token, tokenLast4 })
+  })
+
 const eventLog = forge
   .mutation({
     description: 'Record a coding activity event',
     noAuth: true,
     rateLimit: false,
     input: {
+      query: z.object({
+        token: z.string().optional()
+      }),
       body: z.object({}).passthrough()
     },
     output: {
@@ -363,7 +438,20 @@ const eventLog = forge
       })
     }
   })
-  .callback(async ({ db, body: data, response }) => {
+  .callback(async ({ db, body: data, query, response }) => {
+    const settings = await db.query.settings.findFirst()
+
+    const token =
+      (typeof data.token === 'string' ? data.token : undefined) ?? query.token
+
+    if (
+      !settings ||
+      !token ||
+      !tokenMatches(token, settings.ingest_token_hash)
+    ) {
+      return response.unauthorized()
+    }
+
     const eventTime = Math.floor(Date.now() / 60000) * 60000
 
     const date = dayjs(eventTime).format('YYYY-MM-DD')
@@ -474,6 +562,10 @@ const routes = forgeRouter({
   getTimeDistribution,
   user: {
     minutes: getUserMinutes
+  },
+  settings: {
+    get: getSettings,
+    rotate: rotateSettings
   },
   eventLog,
   readme

@@ -1,6 +1,25 @@
 {
   "title": "Code Time",
   "description": "See how much code magic you have created.",
+  "buttons": {
+    "ingestToken": "Ingest Token",
+    "generateToken": "Generate Token",
+    "rotateToken": "Rotate Token"
+  },
+  "modals": {
+    "ingestToken": {
+      "title": "Ingest Token",
+      "description": "Configure your editor extension or script to POST coding events to /eventLog with this token as the token query parameter or body field. The raw token is shown only once, right after it is generated.",
+      "masked": "Current token ends with ••••{{last4}}.",
+      "revealWarning": "Copy this token now - you won't be able to see it again.",
+      "copied": "Token copied to clipboard.",
+      "copy": "Copy token",
+      "rotateConfirm": {
+        "title": "Rotate Ingest Token?",
+        "description": "Generating a new token immediately invalidates the current one. Any extension or script still using the old token will no longer be able to record events."
+      }
+    }
+  },
   "statisticType": {
     "mostTimeSpent": "Most Time Spent",
     "totalTimeSpent": "Total Time Spent",
@@ -42,6 +61,10 @@
     "activities": {
       "title": "No Coding Activity Yet",
       "description": "Start coding to see your activity here."
+    },
+    "token": {
+      "title": "No Ingest Token",
+      "description": "Generate a token to start receiving coding events."
     }
   }
 }

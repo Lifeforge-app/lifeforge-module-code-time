@@ -1,6 +1,25 @@
 {
   "title": "Masa Kod",
   "description": "Lihat berapa banyak sihir kod yang telah anda cipta.",
+  "buttons": {
+    "ingestToken": "Token Masukan",
+    "generateToken": "Jana Token",
+    "rotateToken": "Putar Token"
+  },
+  "modals": {
+    "ingestToken": {
+      "title": "Token Masukan",
+      "description": "Konfigurasikan sambungan editor atau skrip anda untuk POST peristiwa pengkodan ke /eventLog dengan token ini sebagai parameter pertanyaan atau medan badan token. Token mentah ditunjukkan sekali sahaja, sejurus selepas dijana.",
+      "masked": "Token semasa berakhir dengan ••••{{last4}}.",
+      "revealWarning": "Salin token ini sekarang - anda tidak akan dapat melihatnya lagi.",
+      "copied": "Token disalin ke papan klip.",
+      "copy": "Salin token",
+      "rotateConfirm": {
+        "title": "Putar Token Masukan?",
+        "description": "Menjana token baharu terus membatalkan token semasa. Sebarang sambungan atau skrip yang masih menggunakan token lama tidak lagi dapat merekodkan peristiwa."
+      }
+    }
+  },
   "statisticType": {
     "mostTimeSpent": "Masa Paling Banyak Dihabiskan",
     "totalTimeSpent": "Jumlah Masa Dihabiskan",
@@ -42,6 +61,10 @@
     "activities": {
       "title": "Tiada Aktiviti Pengkodan Lagi",
       "description": "Mula mengod untuk melihat aktiviti anda di sini."
+    },
+    "token": {
+      "title": "Tiada Token Masukan",
+      "description": "Jana token untuk mula menerima peristiwa pengkodan."
     }
   }
 }
