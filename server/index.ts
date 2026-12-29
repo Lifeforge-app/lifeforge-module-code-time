@@ -147,6 +147,7 @@ const getLastXDays = forge
       .select()
       .from(dailyEntries)
       .where(gte(dailyEntries.date, lastXDays))
+      .orderBy(asc(dailyEntries.date))
 
     return response.ok(data)
   })
