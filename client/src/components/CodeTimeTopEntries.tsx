@@ -71,7 +71,7 @@ function CodeTimeTopEntries({ type }: { type: 'languages' | 'projects' }) {
         {topEntries =>
           Object.keys(topEntries).length > 0 ? (
             <>
-              <Flex width="100%">
+              <Flex mb="md" width="100%">
                 {Object.entries(topEntries)
                   .slice(0, 5)
                   .map(([key, value], index) => {
