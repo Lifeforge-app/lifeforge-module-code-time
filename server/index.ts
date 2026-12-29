@@ -537,19 +537,26 @@ const readme = forge
       width: 1080,
       height: 430
     })
-    await page.setContent(html)
+    await page.setContent(html, { waitUntil: 'load' })
     await page.evaluate(async () => {
-      await document.fonts.ready
+      await Promise.race([
+        document.fonts.ready,
+        new Promise(resolve => setTimeout(resolve, 3000))
+      ])
     })
 
     const imageBuffer = await page.screenshot({ type: 'png' })
 
     await browser.close()
 
+    const buffer = Buffer.isBuffer(imageBuffer)
+      ? imageBuffer
+      : Buffer.from(imageBuffer)
+
     res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
     res.set('Content-Type', 'image/png')
 
-    res.status(200).send(imageBuffer)
+    res.status(200).end(buffer)
   })
 
 const routes = forgeRouter({
