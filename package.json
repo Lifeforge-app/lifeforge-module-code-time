@@ -18,9 +18,10 @@
     "build:server": "cd server && vite build"
   },
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "chart.js": "^4.5.0",
-    "puppeteer-core": "^24.23.0",
-    "recharts": "^2.15.0"
+    "recharts": "^2.15.0",
+    "wawoff2": "^2.0.1"
   },
   "lifeforge": {
     "icon": "tabler:code",

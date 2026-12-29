@@ -1,13 +1,12 @@
 import { and, asc, eq, gte, lte } from 'drizzle-orm'
 import dayjs from 'dayjs'
-import puppeteer from 'puppeteer-core'
 import z from 'zod'
 
 import { forgeRouter, writeContractFileToClient } from '@lifeforge/server-utils'
 
 import forge from './forge'
 import { codeTimeSettings, dailyEntries } from './schema.drizzle'
-import getReadmeHTML from './utils/readme'
+import renderReadmeImage from './utils/readme'
 import { default as _getStatistics } from './utils/statistics'
 import { generateToken, hashToken, tokenMatches } from './utils/token'
 
@@ -523,37 +522,9 @@ const readme = forge
     output: 'custom'
   })
   .callback(async ({ db, res }) => {
-    const html = await getReadmeHTML(db)
+    const buffer = await renderReadmeImage(db)
 
-    const browser = await puppeteer.launch({
-      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
-    })
-
-    const page = await browser.newPage()
-
-    await page.setViewport({
-      width: 1080,
-      height: 430
-    })
-    await page.setContent(html, { waitUntil: 'load' })
-    await page.evaluate(async () => {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise(resolve => setTimeout(resolve, 3000))
-      ])
-    })
-
-    const imageBuffer = await page.screenshot({ type: 'png' })
-
-    await browser.close()
-
-    const buffer = Buffer.isBuffer(imageBuffer)
-      ? imageBuffer
-      : Buffer.from(imageBuffer)
-
-    res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
+    res.set('Cache-Control', 'public, max-age=3600')
     res.set('Content-Type', 'image/png')
 
     res.status(200).end(buffer)

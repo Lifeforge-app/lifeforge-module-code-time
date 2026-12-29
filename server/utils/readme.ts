@@ -1,8 +1,13 @@
+import { Resvg } from '@resvg/resvg-js'
 import { eq } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { type BuiltModuleSchema } from '@lifeforge/drizzle'
 import dayjs from 'dayjs'
 import duration from 'dayjs/plugin/duration'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { decompress } from 'wawoff2'
 
 import type { CodeTimeSchema } from '../forge'
 import { dailyEntries } from '../schema.drizzle'
@@ -155,6 +160,9 @@ const BG_THEMES: Record<string, Record<number, string>> = {
   }
 }
 
+const fontBufferCache = new Map<string, Buffer>()
+const googleFontCache = new Map<string, Promise<Buffer[]>>()
+
 interface ReadmeUser {
   theme?: string | null
   color?: string | null
@@ -166,6 +174,20 @@ interface ReadmeCustomFont {
   family: string
   weight: number
   file: string
+}
+
+interface ResolvedFont {
+  family: string
+  buffers: Buffer[]
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
 }
 
 function toCamelCase(value: string): string {
@@ -259,7 +281,231 @@ function resolveBgPalette(bgTemp?: string | null): Record<number, string> {
   return BG_THEMES[normalized] ?? BG_THEMES.neutral!
 }
 
-export default async function getReadmeHTML(db: CodeTimeDb) {
+function parseRgb(color: string): [number, number, number] | null {
+  const hex = color.trim()
+
+  if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    return [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16)
+    ]
+  }
+
+  const match = hex.match(
+    /^rgb\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)\s*\)$/i
+  )
+
+  if (match) {
+    return [Number(match[1]), Number(match[2]), Number(match[3])]
+  }
+
+  return null
+}
+
+function blendColors(base: string, accent: string, weight: number): string {
+  const baseRgb = parseRgb(base)
+  const accentRgb = parseRgb(accent)
+
+  if (!baseRgb || !accentRgb) {
+    return base
+  }
+
+  const mix = (index: number) =>
+    Math.round(baseRgb[index]! * (1 - weight) + accentRgb[index]! * weight)
+
+  return `rgb(${mix(0)} ${mix(1)} ${mix(2)})`
+}
+
+async function loadGoogleFontBuffers(family: string): Promise<Buffer[]> {
+  const cacheKey = family
+
+  const cached = googleFontCache.get(cacheKey)
+
+  if (cached) {
+    return cached
+  }
+
+  const load = (async () => {
+    const encoded = encodeURIComponent(family).replace(/%20/g, '+')
+
+    const fetchCss = async (query: string) =>
+      fetch(`https://fonts.googleapis.com/css2?family=${query}`, {
+        headers: {
+          'User-Agent': 'Mozilla/4.0'
+        }
+      })
+
+    let cssResponse = await fetchCss(`${encoded}:wght@400;500;600;700`)
+
+    if (!cssResponse.ok) {
+      cssResponse = await fetchCss(encoded)
+    }
+
+    if (!cssResponse.ok) {
+      return []
+    }
+
+    const css = await cssResponse.text()
+    const urls = [
+      ...new Set(
+        [...css.matchAll(/url\(['"]?([^'")]+)['"]?\)/g)]
+          .map(match => match[1])
+          .filter((url): url is string => Boolean(url))
+      )
+    ].slice(0, 4)
+
+    const buffers: Buffer[] = []
+
+    for (const url of urls) {
+      const response = await fetch(url)
+
+      if (response.ok) {
+        buffers.push(Buffer.from(await response.arrayBuffer()))
+      }
+    }
+
+    return buffers
+  })()
+    .then(result => {
+      if (result.length === 0) {
+        googleFontCache.delete(cacheKey)
+      }
+
+      return result
+    })
+    .catch(error => {
+      googleFontCache.delete(cacheKey)
+
+      throw error
+    })
+
+  googleFontCache.set(cacheKey, load)
+
+  return load
+}
+
+async function loadCustomFontBuffers(
+  db: CodeTimeDb,
+  fontId: string
+): Promise<ResolvedFont | null> {
+  const customFontQuery = (
+    db as unknown as {
+      query: {
+        fontsFontFamilyUpload?: {
+          findFirst: (options: {
+            where: { id: string }
+          }) => Promise<ReadmeCustomFont | undefined>
+        }
+      }
+    }
+  ).query.fontsFontFamilyUpload
+  const customFont = customFontQuery
+    ? await customFontQuery.findFirst({ where: { id: fontId } })
+    : undefined
+
+  if (!customFont) {
+    return null
+  }
+
+  const cacheKey = customFont.file
+
+  let buffer = fontBufferCache.get(cacheKey)
+
+  if (!buffer) {
+    try {
+      const apiHost = (
+        process.env.VITE_API_HOST ||
+        `http://localhost:${process.env.PORT ?? 3636}`
+      ).replace(/\/$/, '')
+      const response = await fetch(
+        `${apiHost}/files/get?key=${encodeURIComponent(customFont.file)}`
+      )
+
+      if (!response.ok) {
+        return null
+      }
+
+      let fontBuffer = Buffer.from(await response.arrayBuffer())
+
+      if (fontBuffer.subarray(0, 4).toString('ascii') === 'wOF2') {
+        fontBuffer = Buffer.from(await decompress(fontBuffer))
+      }
+
+      buffer = fontBuffer
+      fontBufferCache.set(cacheKey, buffer)
+    } catch {
+      return null
+    }
+  }
+
+  return {
+    family: customFont.family,
+    buffers: [buffer]
+  }
+}
+
+async function resolveFont(
+  db: CodeTimeDb,
+  rawFontFamily: string
+): Promise<ResolvedFont> {
+  if (rawFontFamily.startsWith('custom:')) {
+    const customFont = await loadCustomFontBuffers(
+      db,
+      rawFontFamily.slice('custom:'.length)
+    )
+
+    if (customFont) {
+      return customFont
+    }
+
+    return { family: 'Onest', buffers: await loadGoogleFontBuffers('Onest') }
+  }
+
+  const family = rawFontFamily.replace(/^["']|["']$/g, '') || 'Onest'
+
+  try {
+    return { family, buffers: await loadGoogleFontBuffers(family) }
+  } catch {
+    return { family, buffers: [] }
+  }
+}
+
+function renderIcon({
+  x,
+  y,
+  size,
+  color,
+  content,
+  filled = false
+}: {
+  x: number
+  y: number
+  size: number
+  color: string
+  content: string
+  filled?: boolean
+}) {
+  const scale = size / 24
+
+  return `<g transform="translate(${x} ${y}) scale(${scale})" fill="${
+    filled ? color : 'none'
+  }" stroke="${
+    filled ? 'none' : color
+  }" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${content}</g>`
+}
+
+const STAT_HEIGHT = 42
+const STAT_GAP = 8
+
+const README_CACHE_TTL = 60 * 60 * 1000
+
+let readmeCache: {
+  promise: Promise<Buffer>
+  expiresAt: number
+} | null = null
+
+async function buildReadmeImage(db: CodeTimeDb): Promise<Buffer> {
   const statistics = await getStatistics(db)
 
   const today = dayjs().format('YYYY-MM-DD')
@@ -288,373 +534,284 @@ export default async function getReadmeHTML(db: CodeTimeDb) {
   const themeColor = resolveThemeColor(user?.color)
 
   const pageBackground = isDark
-    ? `color-mix(in srgb, ${bgPalette[900]} 50%, #09090b)`
-    : `color-mix(in srgb, ${bgPalette[200]} 50%, #ffffff)`
-  const surfaceColor = isDark ? bgPalette[900] : bgPalette[50]
-  const textColor = isDark ? bgPalette[50] : bgPalette[800]
-  const mutedColor = isDark ? bgPalette[400] : bgPalette[500]
-  const subtleColor = isDark ? bgPalette[500] : bgPalette[600]
-  const borderColor = isDark ? bgPalette[800] : bgPalette[200]
+    ? blendColors(bgPalette[900]!, '#09090b', 0.5)
+    : blendColors(bgPalette[200]!, '#ffffff', 0.5)
+  const surfaceColor = isDark ? bgPalette[900]! : bgPalette[50]!
+  const textColor = isDark ? bgPalette[50]! : bgPalette[800]!
+  const mutedColor = isDark ? bgPalette[400]! : bgPalette[500]!
+  const subtleColor = isDark ? bgPalette[500]! : bgPalette[600]!
+  const borderColor = isDark ? bgPalette[800]! : bgPalette[200]!
 
-  const rawFontFamily = user?.fontFamily || 'Onest'
-  let fontName = rawFontFamily
-  let fontLink = ''
-  let fontFaceCss = ''
-  let useGoogleFont = true
+  const font = await resolveFont(db, user?.fontFamily || 'Onest')
+  const fontFamily = `${escapeXml(font.family)}, sans-serif`
 
-  if (rawFontFamily.startsWith('custom:')) {
-    const fontId = rawFontFamily.slice('custom:'.length)
-    const customFontQuery = (
-      db as unknown as {
-        query: {
-          fontsFontFamilyUpload?: {
-            findFirst: (options: {
-              where: { id: string }
-            }) => Promise<ReadmeCustomFont | undefined>
-          }
-        }
-      }
-    ).query.fontsFontFamilyUpload
-    const customFont = customFontQuery
-      ? await customFontQuery.findFirst({ where: { id: fontId } })
-      : undefined
+  const fontsDir = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'lifeforge-code-time-readme-')
+  )
 
-    if (customFont) {
-      const apiHost = (
-        process.env.VITE_API_HOST ||
-        `http://localhost:${process.env.PORT ?? 3636}`
-      ).replace(/\/$/, '')
-      const fontUrl = `${apiHost}/files/get?key=${encodeURIComponent(
-        customFont.file
-      )}`
+  try {
+    const fontFiles: string[] = []
+
+    await Promise.all(
+      font.buffers.map(async (fontBuffer, index) => {
+        const fontPath = path.join(fontsDir, `font-${index}.ttf`)
+
+        await fs.writeFile(fontPath, fontBuffer)
+        fontFiles.push(fontPath)
+      })
+    )
+
+    const measureTextWidth = (text: string, fontSize: number) => {
+      const measureSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100"><text x="0" y="50" font-family="${fontFamily}" font-size="${fontSize}" font-weight="500" letter-spacing="0.7">${escapeXml(
+        text
+      )}</text></svg>`
 
       try {
-        const fontResponse = await fetch(fontUrl)
+        const resvg = new Resvg(measureSvg, {
+          font: {
+            fontFiles,
+            loadSystemFonts: fontFiles.length === 0,
+            defaultFontFamily: font.family
+          }
+        })
 
-        if (fontResponse.ok) {
-          const fontBuffer = Buffer.from(await fontResponse.arrayBuffer())
-          const fontMime =
-            fontResponse.headers.get('content-type') || 'font/woff2'
-
-          fontName = customFont.family
-          useGoogleFont = false
-          fontFaceCss = `@font-face {
-            font-family: "${customFont.family.replace(/"/g, '\\"')}";
-            src: url('data:${fontMime};base64,${fontBuffer.toString('base64')}');
-            font-weight: ${customFont.weight};
-            font-style: normal;
-            font-display: swap;
-          }`
-        } else {
-          fontName = 'Onest'
-        }
+        return resvg.getBBox()?.width ?? text.length * fontSize * 0.6
       } catch {
-        fontName = 'Onest'
+        return text.length * fontSize * 0.6
       }
-    } else {
-      fontName = 'Onest'
     }
+
+    const formatDuration = (minutes: number, unitColor: string) => {
+      const value = dayjs.duration(minutes, 'minutes')
+
+      return `${Math.floor(
+        value.asHours()
+      )}<tspan font-size="20" fill="${unitColor}">h</tspan> ${Math.floor(
+        value.asMinutes() % 60
+      )}<tspan font-size="20" fill="${unitColor}">m</tspan>`
+    }
+
+    const renderStatCard = ({
+      x,
+      y,
+      width,
+      label,
+      icon,
+      labelColor,
+      valueColor,
+      valueContent,
+      border,
+      iconColor,
+      iconFilled
+    }: {
+      x: number
+      y: number
+      width: number
+      label: string
+      icon: string
+      labelColor: string
+      valueColor: string
+      valueContent: string
+      border?: boolean
+      iconColor?: string
+      iconFilled?: boolean
+    }) =>
+      `<rect x="${x + 1}" y="${y + 1}" width="${width - 2}" height="${
+        STAT_HEIGHT - 2
+      }" rx="4" fill="${surfaceColor}" ${
+        border ? `stroke="${themeColor}" stroke-width="2"` : ''
+      }/>
+      ${renderIcon({
+        x: x + 8,
+        y: y + 10,
+        size: 22,
+        color: iconColor ?? labelColor,
+        content: icon,
+        filled: iconFilled
+      })}
+      <text x="${
+        x + 38
+      }" y="${y + 27}" font-family="${fontFamily}" font-size="16" font-weight="500" fill="${labelColor}">${label}</text>
+      <text x="${
+        x + width - 12
+      }" y="${y + 29}" text-anchor="end" font-family="${fontFamily}" font-size="24" font-weight="600" letter-spacing="1.2" fill="${valueColor}">${valueContent}</text>`
+
+    const card1Y = 80
+    const card2Y = card1Y + STAT_HEIGHT + STAT_GAP
+    const card3Y = card2Y + STAT_HEIGHT + STAT_GAP
+    const card4Y = card3Y + STAT_HEIGHT + STAT_GAP
+    const card5Y = card4Y + STAT_HEIGHT + STAT_GAP
+    const contentX = 16
+    const contentWidth = 1048
+    const halfCardWidth = (contentWidth - 8) / 2
+    const footerLineY = card5Y + STAT_HEIGHT + STAT_GAP
+    const footerTextY = footerLineY + 25
+    const svgHeight = footerTextY + 27
+
+    const creditRight = 1056
+    const creditNameWidth = measureTextWidth('Lifeforge.', 14)
+    const creditIconSize = 20
+    const creditIconX = creditRight - creditNameWidth - 14 - creditIconSize
+    const creditLabelX = creditIconX - 8
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="${svgHeight}" viewBox="0 0 1080 ${svgHeight}">
+      <rect width="1080" height="${svgHeight}" fill="${pageBackground}" />
+      <rect x="1" y="1" width="1078" height="${
+        svgHeight - 2
+      }" fill="none" stroke="${themeColor}" stroke-width="2" />
+
+      ${renderIcon({
+        x: 24,
+        y: 28,
+        size: 24,
+        color: themeColor,
+        content:
+          '<path d="m7 8l-4 4l4 4m10-8l4 4l-4 4M14 4l-4 16" />'
+      })}
+      <text x="56" y="44" font-family="${fontFamily}" font-size="18" font-weight="600" fill="${textColor}">Code Time Statistics</text>
+
+      <text x="${creditLabelX}" y="43" text-anchor="end" font-family="${fontFamily}" font-size="14" font-weight="500" letter-spacing="0.7" fill="${mutedColor}">powered by</text>
+      ${renderIcon({
+        x: creditIconX,
+        y: 30,
+        size: creditIconSize,
+        color: themeColor,
+        content:
+          '<path d="m11.414 10l-7.383 7.418a2.09 2.09 0 0 0 0 2.967a2.11 2.11 0 0 0 2.976 0L14.414 13m3.707 2.293l2.586-2.586a1 1 0 0 0 0-1.414l-7.586-7.586a1 1 0 0 0-1.414 0L9.121 6.293a1 1 0 0 0 0 1.414l7.586 7.586a1 1 0 0 0 1.414 0" />'
+      })}
+      <text x="${creditRight}" y="43" text-anchor="end" font-family="${fontFamily}" font-size="14" font-weight="500" letter-spacing="0.7" fill="${textColor}">Lifeforge<tspan fill="${themeColor}">.</tspan></text>
+
+      <line x1="16" y1="64" x2="1064" y2="64" stroke="${borderColor}" stroke-width="2" />
+
+      ${renderStatCard({
+        x: contentX,
+        y: card1Y,
+        width: contentWidth,
+        label: 'Total Time Spent',
+        icon: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0m9 0l3 2m-3-7v5" />',
+        labelColor: themeColor,
+        valueColor: textColor,
+        valueContent: formatDuration(
+          statistics['Total time spent'],
+          subtleColor
+        ),
+        border: true
+      })}
+
+      ${renderStatCard({
+        x: contentX,
+        y: card2Y,
+        width: contentWidth,
+        label: 'Time Spent Today',
+        icon: '<path d="M3 12a9 9 0 0 0 5.998 8.485M21 12a9 9 0 1 0-18 0m9-5v5m0 3h2a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-1a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h2m3-6v2a1 1 0 0 0 1 1h1m1-3v6" />',
+        labelColor: themeColor,
+        valueColor: themeColor,
+        valueContent: formatDuration(todayTime, themeColor),
+        border: true
+      })}
+
+      ${renderStatCard({
+        x: contentX,
+        y: card3Y,
+        width: contentWidth,
+        label: 'Most Time Spent per Day',
+        icon: '<path d="M3 14c.83.642 2.077 1.017 3.5 1c1.423.017 2.67-.358 3.5-1s2.077-1.017 3.5-1c1.423-.017 2.67.358 3.5 1M8 3a2.4 2.4 0 0 0-1 2a2.4 2.4 0 0 0 1 2m4-4a2.4 2.4 0 0 0-1 2a2.4 2.4 0 0 0 1 2" /><path d="M3 10h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6z" /><path d="M16.746 16.726a3 3 0 1 0 .252-5.555" />',
+        labelColor: mutedColor,
+        valueColor: textColor,
+        valueContent: formatDuration(
+          statistics['Most time spent'],
+          subtleColor
+        )
+      })}
+
+      ${renderStatCard({
+        x: contentX,
+        y: card4Y,
+        width: contentWidth,
+        label: 'Average Time Spent per Day',
+        icon: '<path d="M5 13a7 7 0 1 0 14 0a7 7 0 0 0-14 0m2-9L4.25 6M17 4l2.75 2" /><path d="M8 13h1l2 3l2-6l2 3h1" />',
+        labelColor: mutedColor,
+        valueColor: textColor,
+        valueContent: formatDuration(
+          statistics['Average time spent'],
+          subtleColor
+        )
+      })}
+
+      ${renderStatCard({
+        x: contentX,
+        y: card5Y,
+        width: halfCardWidth,
+        label: 'Current Streak',
+        icon: '<path d="M10 2c0-.88 1.056-1.331 1.692-.722c1.958 1.876 3.096 5.995 1.75 9.12l-.08.174l.012.003c.625.133 1.203-.43 2.303-2.173l.14-.224a1 1 0 0 1 1.582-.153C18.733 9.46 20 12.402 20 14.295C20 18.56 16.409 22 12 22s-8-3.44-8-7.706c0-2.252 1.022-4.716 2.632-6.301l.605-.589c.241-.236.434-.43.618-.624C9.285 5.268 10 3.856 10 2" />',
+        labelColor: mutedColor,
+        valueColor: textColor,
+        valueContent: `${statistics['Current streak']}<tspan dx="4" font-size="20" fill="${subtleColor}">days</tspan>`
+      })}
+
+      ${renderStatCard({
+        x: contentX + halfCardWidth + 8,
+        y: card5Y,
+        width: halfCardWidth,
+        label: 'Longest Streak',
+        icon: '<path d="M10 2c0-.88 1.056-1.331 1.692-.722c1.958 1.876 3.096 5.995 1.75 9.12l-.08.174l.012.003c.625.133 1.203-.43 2.303-2.173l.14-.224a1 1 0 0 1 1.582-.153C18.733 9.46 20 12.402 20 14.295C20 18.56 16.409 22 12 22s-8-3.44-8-7.706c0-2.252 1.022-4.716 2.632-6.301l.605-.589c.241-.236.434-.43.618-.624C9.285 5.268 10 3.856 10 2" />',
+        labelColor: mutedColor,
+        valueColor: textColor,
+        valueContent: `${Math.max(
+          statistics['Longest streak'],
+          statistics['Current streak']
+        )}<tspan dx="4" font-size="20" fill="${subtleColor}">days</tspan>`,
+        iconColor: themeColor,
+        iconFilled: true
+      })}
+
+      <line x1="16" y1="${footerLineY}" x2="1064" y2="${footerLineY}" stroke="${borderColor}" stroke-width="2" />
+      <text x="24" y="${footerTextY}" font-family="${fontFamily}" font-size="14" fill="${mutedColor}">[Computer Generated Report]</text>
+      <text x="1056" y="${footerTextY}" text-anchor="end" font-family="${fontFamily}" font-size="14" fill="${mutedColor}">Last updated: <tspan fill="${textColor}" font-weight="500">${dayjs().format(
+        'YYYY-MM-DD HH:mm:ss'
+      )}</tspan></text>
+    </svg>`
+
+    const resvg = new Resvg(svg, {
+      font: {
+        fontFiles,
+        loadSystemFonts: fontFiles.length === 0,
+        defaultFontFamily: font.family
+      },
+      fitTo: {
+        mode: 'original'
+      }
+    })
+
+    return resvg.render().asPng()
+  } finally {
+    await fs.rm(fontsDir, { recursive: true, force: true }).catch(() => {})
   }
-
-  if (useGoogleFont) {
-    const familyName = fontName.replace(/^["']|["']$/g, '')
-
-    fontName = familyName
-    fontLink = `<link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(
-      familyName
-    ).replace(/%20/g, '+')}&display=swap" rel="stylesheet" />`
-  }
-
-  const safeFontName = fontName.replace(/"/g, '\\"')
-
-  const formatDuration = (minutes: number) => {
-    const value = dayjs.duration(minutes, 'minutes')
-
-    return `${Math.floor(value.asHours())}<span class="stat-value__unit">h</span> ${Math.floor(
-      value.asMinutes() % 60
-    )}<span class="stat-value__unit">m</span>`
-  }
-
-  return `
-      <!DOCTYPE html>
-  <html>
-
-  <head>
-    ${fontLink}
-    <style>
-      ${fontFaceCss}
-
-      *, ::before, ::after {
-        box-sizing: border-box;
-        border: 0 solid;
-        margin: 0;
-        padding: 0;
-      }
-
-      :root {
-        --bg: ${pageBackground};
-        --surface: ${surfaceColor};
-        --text: ${textColor};
-        --text-muted: ${mutedColor};
-        --text-subtle: ${subtleColor};
-        --border: ${borderColor};
-        --theme-color: ${themeColor};
-      }
-
-      body {
-        font-family: "${safeFontName}", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-        -webkit-font-smoothing: antialiased;
-      }
-
-      .report {
-        display: flex;
-        flex-direction: column;
-        width: 100%;
-        height: 100vh;
-        height: 100dvh;
-        padding: 1rem;
-        color: var(--text);
-        background-color: var(--bg);
-        border: 2px solid var(--theme-color);
-      }
-
-      .report-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        width: 100%;
-        padding: 0.5rem;
-        border-bottom: 2px solid var(--border);
-      }
-
-      .report-header__brand {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      .report-header__icon {
-        color: var(--theme-color);
-      }
-
-      .report-header__title {
-        font-size: 1.125rem;
-        font-weight: 600;
-      }
-
-      .report-header__credit {
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        font-size: 0.875rem;
-        font-weight: 500;
-        letter-spacing: 0.05em;
-      }
-
-      .report-header__credit-label {
-        color: var(--text-muted);
-      }
-
-      .report-header__credit-icon,
-      .report-header__credit-dot {
-        color: var(--theme-color);
-      }
-
-      .report-body {
-        display: flex;
-        flex: 1 1 0%;
-        flex-direction: column;
-        gap: 0.5rem;
-        width: 100%;
-        margin-top: 1rem;
-      }
-
-      .stat-card {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        width: 100%;
-        padding: 0.5rem;
-        background-color: var(--surface);
-        border-radius: 0.25rem;
-      }
-
-      .stat-card--featured {
-        border: 2px solid var(--theme-color);
-      }
-
-      .stat-card--featured .stat-card__label {
-        color: var(--theme-color);
-      }
-
-      .stat-card--accent {
-        border: 2px solid var(--theme-color);
-        color: var(--theme-color);
-      }
-
-      .stat-card--accent .stat-value__unit {
-        color: var(--theme-color);
-      }
-
-      .stat-card__label {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        font-weight: 500;
-      }
-
-      .stat-card__label--muted {
-        color: var(--text-muted);
-      }
-
-      .stat-value {
-        font-size: 1.5rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-      }
-
-      .stat-value__unit {
-        font-size: 1.25rem;
-        color: var(--text-subtle);
-      }
-
-      .stat-value__unit--spaced {
-        margin-left: 0.25rem;
-      }
-
-      .stat-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      .stat-row .stat-card {
-        flex: 1 1 0%;
-      }
-
-      .report-footer {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-top: 1rem;
-        padding: 0.5rem;
-        font-size: 0.875rem;
-        color: var(--text-muted);
-        border-top: 2px solid var(--border);
-      }
-
-      .report-footer__timestamp {
-        padding-left: 0.25rem;
-        font-weight: 500;
-        color: var(--text);
-      }
-    </style>
-  </head>
-
-  <body>
-    <div class="report">
-      <header class="report-header">
-        <div class="report-header__brand">
-          <svg class="report-header__icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-            <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="m7 8l-4 4l4 4m10-8l4 4l-4 4M14 4l-4 16" />
-          </svg>
-          <h1 class="report-header__title">Code Time Statistics</h1>
-        </div>
-        <div class="report-header__credit">
-          <span class="report-header__credit-label">powered by</span>
-          <svg class="report-header__credit-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24">
-            <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="m11.414 10l-7.383 7.418a2.09 2.09 0 0 0 0 2.967a2.11 2.11 0 0 0 2.976 0L14.414 13m3.707 2.293l2.586-2.586a1 1 0 0 0 0-1.414l-7.586-7.586a1 1 0 0 0-1.414 0L9.121 6.293a1 1 0 0 0 0 1.414l7.586 7.586a1 1 0 0 0 1.414 0" />
-          </svg>
-          <span>Lifeforge<span class="report-header__credit-dot">.</span></span>
-        </div>
-      </header>
-      <main class="report-body">
-        <div class="stat-card stat-card--featured">
-          <div class="stat-card__label">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-              <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0m9 0l3 2m-3-7v5" />
-            </svg>
-            Total Time Spent
-          </div>
-          <div class="stat-value">${formatDuration(statistics['Total time spent'])}</div>
-        </div>
-        <div class="stat-card stat-card--accent">
-          <div class="stat-card__label">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-              <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M3 12a9 9 0 0 0 5.998 8.485M21 12a9 9 0 1 0-18 0m9-5v5m0 3h2a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-1a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h2m3-6v2a1 1 0 0 0 1 1h1m1-3v6" />
-            </svg>
-            Time Spent Today
-          </div>
-          <div class="stat-value">${formatDuration(todayTime)}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card__label stat-card__label--muted">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-              <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                <path
-                  d="M3 14c.83.642 2.077 1.017 3.5 1c1.423.017 2.67-.358 3.5-1s2.077-1.017 3.5-1c1.423-.017 2.67.358 3.5 1M8 3a2.4 2.4 0 0 0-1 2a2.4 2.4 0 0 0 1 2m4-4a2.4 2.4 0 0 0-1 2a2.4 2.4 0 0 0 1 2" />
-                <path d="M3 10h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6z" />
-                <path d="M16.746 16.726a3 3 0 1 0 .252-5.555" />
-              </g>
-            </svg>
-            Most Time Spent per Day
-          </div>
-          <div class="stat-value">${formatDuration(statistics['Most time spent'])}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card__label stat-card__label--muted">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-              <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                <path d="M5 13a7 7 0 1 0 14 0a7 7 0 0 0-14 0m2-9L4.25 6M17 4l2.75 2" />
-                <path d="M8 13h1l2 3l2-6l2 3h1" />
-              </g>
-            </svg>
-            Average Time Spent per Day
-          </div>
-          <div class="stat-value">${formatDuration(statistics['Average time spent'])}</div>
-        </div>
-        <div class="stat-row">
-          <div class="stat-card">
-            <div class="stat-card__label stat-card__label--muted">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                  <path d="M10 2c0-.88 1.056-1.331 1.692-.722c1.958 1.876 3.096 5.995 1.75 9.12l-.08.174l.012.003c.625.133 1.203-.43 2.303-2.173l.14-.224a1 1 0 0 1 1.582-.153C18.733 9.46 20 12.402 20 14.295C20 18.56 16.409 22 12 22s-8-3.44-8-7.706c0-2.252 1.022-4.716 2.632-6.301l.605-.589c.241-.236.434-.43.618-.624C9.285 5.268 10 3.856 10 2" />
-                </g>
-              </svg>
-              Current Streak
-            </div>
-            <div class="stat-value">${statistics['Current streak']}<span class="stat-value__unit stat-value__unit--spaced">days</span></div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-card__label stat-card__label--muted">
-              <svg class="report-header__icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                <path fill="currentColor"
-                  d="M10 2c0-.88 1.056-1.331 1.692-.722c1.958 1.876 3.096 5.995 1.75 9.12l-.08.174l.012.003c.625.133 1.203-.43 2.303-2.173l.14-.224a1 1 0 0 1 1.582-.153C18.733 9.46 20 12.402 20 14.295C20 18.56 16.409 22 12 22s-8-3.44-8-7.706c0-2.252 1.022-4.716 2.632-6.301l.605-.589c.241-.236.434-.43.618-.624C9.285 5.268 10 3.856 10 2" />
-              </svg>
-              Longest Streak
-            </div>
-            <div class="stat-value">${Math.max(
-              statistics['Longest streak'],
-              statistics['Current streak']
-            )}<span class="stat-value__unit stat-value__unit--spaced">days</span></div>
-          </div>
-        </div>
-      </main>
-      <footer class="report-footer">
-        <p>[Computer Generated Report]</p>
-        <p>Last updated: <span class="report-footer__timestamp">${dayjs().format(
-          'YYYY-MM-DD HH:mm:ss'
-        )}</span></p>
-      </footer>
-    </div>
-  </body>
-
-  </html>
-    `
 }
+
+export async function renderReadmeImage(db: CodeTimeDb): Promise<Buffer> {
+  const now = Date.now()
+
+  if (readmeCache && readmeCache.expiresAt > now) {
+    return readmeCache.promise
+  }
+
+  const promise = buildReadmeImage(db)
+
+  readmeCache = {
+    promise,
+    expiresAt: now + README_CACHE_TTL
+  }
+
+  try {
+    return await promise
+  } catch (error) {
+    if (readmeCache?.promise === promise) {
+      readmeCache = null
+    }
+
+    throw error
+  }
+}
+
+export default renderReadmeImage
