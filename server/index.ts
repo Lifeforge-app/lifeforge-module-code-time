@@ -251,6 +251,7 @@ const getTopLanguages = forge
 const getEachDay = forge
   .query({
     description: 'Get daily coding time breakdown',
+    lockExempt: true,
     output: {
       OK: z.array(
         z.object({
