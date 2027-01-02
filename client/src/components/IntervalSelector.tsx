@@ -19,6 +19,12 @@ function IntervalSelector<T extends string>({
 } & FlexProps) {
   const { t } = useModuleTranslation()
 
+  const formatOption = (value: T) => {
+    const [amount = value, unit] = value.split(' ')
+
+    return unit ? `${amount} ${t(`units.${unit.toLowerCase()}`)}` : amount
+  }
+
   return (
     <Flex align="center" flexShrink="0" gap="sm" {...rest}>
       <Text
@@ -31,9 +37,7 @@ function IntervalSelector<T extends string>({
         {t('labels.inThePast')}
       </Text>
       <Listbox
-        renderContent={() => (
-          <span>{`${lastFor.split(' ')[0]} ${t(`units.${lastFor.split(' ')[1].toLowerCase()}`)}`}</span>
-        )}
+        renderContent={() => <span>{formatOption(lastFor)}</span>}
         value={lastFor}
         width={{ base: '100%', md: '12rem' }}
         onChange={setLastFor}
@@ -42,7 +46,7 @@ function IntervalSelector<T extends string>({
           <ListboxOption
             key={index}
             icon="tabler:clock"
-            label={`${last.split(' ')[0]} ${t(`units.${last.split(' ')[1].toLowerCase()}`)}`}
+            label={formatOption(last)}
             value={last}
           />
         ))}

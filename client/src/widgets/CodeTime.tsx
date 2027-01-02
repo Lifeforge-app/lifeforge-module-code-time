@@ -47,8 +47,8 @@ const msToTime = (ms: number): string => {
   ]
 
   for (let i = 0; i < timeUnits.length; i++) {
-    if (ms < timeUnits[i].value * 60 || i === timeUnits.length - 1) {
-      return (ms / timeUnits[i].value).toFixed(1) + ` ${timeUnits[i].unit}`
+    if (ms < timeUnits[i]!.value * 60 || i === timeUnits.length - 1) {
+      return (ms / timeUnits[i]!.value).toFixed(1) + ` ${timeUnits[i]!.unit}`
     }
   }
 
@@ -75,8 +75,8 @@ const CodeTime = () => {
     if (!data || data.length === 0) return 'No data'
 
     const dates = getDatesBetween(
-      dayjs(data[0].date),
-      dayjs(data[data.length - 1].date)
+      dayjs(data[0]!.date),
+      dayjs(data[data.length - 1]!.date)
     )
 
     return dates.map(date => {
@@ -98,7 +98,7 @@ const CodeTime = () => {
     active?: boolean
     payload?: Array<{ value: number; payload: { date: string } }>
   }) => {
-    if (active && payload && payload.length) {
+    if (active && payload?.[0]) {
       const hours = payload[0].value
 
       return (

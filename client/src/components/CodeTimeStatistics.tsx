@@ -37,7 +37,7 @@ function CodeTimeStatistics() {
               variant="large-icon"
             >
               <HoursAndMinutesFromSeconds
-                seconds={stats['Time spent today']}
+                seconds={stats['Time spent today'] ?? 0}
               />
             </Widget>
             {Object.entries(stats)

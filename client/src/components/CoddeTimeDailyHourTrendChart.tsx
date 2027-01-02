@@ -50,7 +50,7 @@ function CoddeTimeDailyHourTrendChart() {
     active?: boolean
     payload?: Array<{ value: number; payload: { hour: number } }>
   }) => {
-    if (active && payload && payload.length) {
+    if (active && payload?.[0]) {
       const hour = payload[0].payload.hour
 
       const minutes = payload[0].value

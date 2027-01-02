@@ -81,13 +81,13 @@ function CodeTimeTopEntries({ type }: { type: 'languages' | 'projects' }) {
                     return (
                       <Box
                         key={key}
-                        bg={colorWithOpacity(BAR_STYLES[index], '20%')}
+                        bg={colorWithOpacity(BAR_STYLES[index]!, '20%')}
                         height="1.5rem"
                         style={{
-                          border: `1px solid ${COLORS[BAR_STYLES[index]]}`,
+                          border: `1px solid ${COLORS[BAR_STYLES[index]!]}`,
                           borderLeft:
                             index === 0
-                              ? `1px solid ${COLORS[BAR_STYLES[index]]}`
+                              ? `1px solid ${COLORS[BAR_STYLES[index]!]}`
                               : 'none',
                           borderTopLeftRadius: index === 0 ? '0.5rem' : 0,
                           borderBottomLeftRadius: index === 0 ? '0.5rem' : 0,
@@ -115,8 +115,8 @@ function CodeTimeTopEntries({ type }: { type: 'languages' | 'projects' }) {
                     >
                       <Flex align="center" gap="sm" minWidth="0" width="100%">
                         <Bordered
-                          bg={colorWithOpacity(BAR_STYLES[index], '20%')}
-                          borderColor={BAR_STYLES[index]}
+                          bg={colorWithOpacity(BAR_STYLES[index]!, '20%')}
+                          borderColor={BAR_STYLES[index]!}
                           flexShrink="0"
                           height="1rem"
                           r="md"
@@ -127,7 +127,10 @@ function CodeTimeTopEntries({ type }: { type: 'languages' | 'projects' }) {
                         </Text>
                       </Flex>
                       <Box flexShrink="0">
-                        <HoursAndMinutesFromSeconds seconds={value} size="3xl" />
+                        <HoursAndMinutesFromSeconds
+                          seconds={value}
+                          size="3xl"
+                        />
                       </Box>
                     </Card>
                   ))}
